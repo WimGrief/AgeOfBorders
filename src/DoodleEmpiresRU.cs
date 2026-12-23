@@ -6572,7 +6572,7 @@ namespace DoodleEmpiresRU
 
             if (ownerId <= 0) return Color.clear;
 
-            float fillAlpha = 0.74f;
+            float fillAlpha = 0.75f;
             Color bc;
             if (mode == 'P' && DiplomacyFocusId > 0)
             {
@@ -6580,7 +6580,9 @@ namespace DoodleEmpiresRU
             }
             else
             {
-                bc = BoostSaturation(GetLayerColor(tm, mode, ownerId), 1.18f);
+                bc = BoostSaturation(GetLayerColor(tm, mode, ownerId), 1.16f);
+                float lum = 0.299f * bc.r + 0.587f * bc.g + 0.114f * bc.b;
+                if (lum < 0.48f) fillAlpha = 0.80f;
             }
 
             if (!_canBorder)
@@ -6642,9 +6644,53 @@ namespace DoodleEmpiresRU
             }
         }
 
+        private static readonly float[,] CartoPaletteHsv = new float[,]
+        {
+            { 0.99f, 0.76f, 0.62f }, // Crimson Burgundy
+            { 0.11f, 0.82f, 0.76f }, // Imperial Amber Gold
+            { 0.41f, 0.72f, 0.46f }, // Deep Pine Emerald
+            { 0.61f, 0.76f, 0.64f }, // Royal Cobalt Blue
+            { 0.04f, 0.74f, 0.54f }, // Terracotta Bronze
+            { 0.50f, 0.74f, 0.54f }, // Deep Petrol Teal
+            { 0.78f, 0.64f, 0.54f }, // Dark Plum Violet
+            { 0.14f, 0.72f, 0.64f }, // Mustard Ochre
+            { 0.93f, 0.72f, 0.56f }, // Wine Claret
+            { 0.36f, 0.66f, 0.42f }, // Dark Forest Green
+            { 0.07f, 0.82f, 0.68f }, // Burnt Copper Orange
+            { 0.56f, 0.72f, 0.60f }, // Prussian Slate Blue
+            { 0.20f, 0.58f, 0.48f }, // Olive Moss (distinct from grass plains)
+            { 0.67f, 0.68f, 0.58f }, // Deep Indigo
+            { 0.02f, 0.82f, 0.70f }, // Brick Scarlet
+            { 0.45f, 0.70f, 0.50f }, // Sea Spruce
+            { 0.85f, 0.62f, 0.54f }, // Mulberry Purple
+            { 0.09f, 0.66f, 0.52f }, // Umber Chestnut
+            { 0.53f, 0.78f, 0.66f }, // Cerulean Bay
+            { 0.96f, 0.68f, 0.46f }, // Dark Maroon
+            { 0.16f, 0.68f, 0.56f }, // Antique Brass
+            { 0.64f, 0.74f, 0.50f }, // Midnight Navy
+            { 0.39f, 0.62f, 0.54f }, // Jade Malachite
+            { 0.73f, 0.60f, 0.60f }  // Amethyst Slate
+        };
+
+        private static float ColorDistWeighted(Color a, Color b)
+        {
+            float dr = a.r - b.r;
+            float dg = a.g - b.g;
+            float db = a.b - b.b;
+            float rgbDist = 2.2f * dr * dr + 4.0f * dg * dg + 2.8f * db * db;
+
+            float ha, sa, va, hb, sb, vb;
+            Color.RGBToHSV(a, out ha, out sa, out va);
+            Color.RGBToHSV(b, out hb, out sb, out vb);
+            float dh = Math.Abs(ha - hb);
+            if (dh > 0.5f) dh = 1.0f - dh;
+            float hueBonus = Math.Min(dh * 3.2f, 0.45f);
+            return rgbDist + hueBonus;
+        }
+
         internal static Color PickDistinctNationColor(TilemapManager tm)
         {
-            Color best = Color.HSVToRGB(0.02f, 0.85f, 0.90f);
+            Color best = Color.HSVToRGB(0.99f, 0.76f, 0.62f);
             float bestScore = float.MinValue;
 
             int parentId = (tm != null && tm.brush != null && tm.brush.nationSelected) ? tm.brush.selectedNation : 0;
@@ -6669,17 +6715,34 @@ namespace DoodleEmpiresRU
                 }
             }
 
-            // Avoid washed-out grays, near-blacks, muddy browns, and grass-greens (H in 0.175..0.435)
-            const float arc1 = 0.175f;
-            const float arc2 = 0.560f;
-            for (int attempt = 0; attempt < 36; attempt++)
+            int palCount = CartoPaletteHsv.GetLength(0);
+            int palOffset = UnityEngine.Random.Range(0, palCount);
+
+            // Sample all 24 curated deep cartographic hues (jittered slightly) + 28 broad natural HSV candidates
+            for (int attempt = 0; attempt < 52; attempt++)
             {
-                float u = UnityEngine.Random.Range(0f, arc1 + arc2);
-                float h = u < arc1 ? u : (0.435f + (u - arc1));
-                float s = UnityEngine.Random.Range(0.68f, 0.96f);
-                float v = (h >= 0.55f && h <= 0.69f)
-                    ? UnityEngine.Random.Range(0.80f, 0.98f)
-                    : UnityEngine.Random.Range(0.70f, 0.98f);
+                float h, s, v;
+                if (attempt < palCount)
+                {
+                    int pi = (palOffset + attempt) % palCount;
+                    h = (CartoPaletteHsv[pi, 0] + UnityEngine.Random.Range(-0.014f, 0.014f) + 1.0f) % 1.0f;
+                    s = Mathf.Clamp(CartoPaletteHsv[pi, 1] + UnityEngine.Random.Range(-0.05f, 0.05f), 0.54f, 0.90f);
+                    v = Mathf.Clamp(CartoPaletteHsv[pi, 2] + UnityEngine.Random.Range(-0.04f, 0.04f), 0.40f, 0.78f);
+                }
+                else
+                {
+                    // Broad sweep across natural hues while avoiding bright grass-greens (H 0.22..0.35 with high V)
+                    h = UnityEngine.Random.Range(0f, 1f);
+                    s = UnityEngine.Random.Range(0.58f, 0.88f);
+                    if (h >= 0.21f && h <= 0.36f)
+                    {
+                        v = UnityEngine.Random.Range(0.38f, 0.52f); // deep olive/pine only
+                    }
+                    else
+                    {
+                        v = UnityEngine.Random.Range(0.42f, 0.74f);
+                    }
+                }
 
                 Color cand = Color.HSVToRGB(h, s, v);
                 if (tm == null || tm.nations == null || tm.nations.Count == 0)
@@ -6687,38 +6750,45 @@ namespace DoodleEmpiresRU
                     return cand;
                 }
 
-                float minWeightedDist = float.MaxValue;
+                float minDist = float.MaxValue;
+                int sameFamilyCount = 0;
                 for (int i = 0; i < tm.nations.Count; i++)
                 {
                     Nations n = tm.nations[i];
                     if (n == null || n.ID <= 0 || n.isDead) continue;
-                    float dr = cand.r - n.color.r;
-                    float dg = cand.g - n.color.g;
-                    float db = cand.b - n.color.b;
-                    float d = 2.2f * dr * dr + 4.0f * dg * dg + 2.8f * db * db;
-                    if (d < minWeightedDist) minWeightedDist = d;
+                    float d = ColorDistWeighted(cand, n.color);
+                    if (d < minDist) minDist = d;
+
+                    float nh, ns, nv;
+                    Color.RGBToHSV(n.color, out nh, out ns, out nv);
+                    float dh = Math.Abs(h - nh);
+                    if (dh > 0.5f) dh = 1.0f - dh;
+                    if (dh < 0.055f) sameFamilyCount++;
                 }
+
+                float score = minDist - sameFamilyCount * 0.22f;
+
+                // Ensure clear separation from grassy terrain background (approx RGB 0.44, 0.68, 0.32)
+                float tr = cand.r - 0.44f;
+                float tg = cand.g - 0.68f;
+                float tb = cand.b - 0.32f;
+                float tDist = 2.0f * tr * tr + 3.5f * tg * tg + 2.0f * tb * tb;
+                if (tDist < 0.16f) score -= (0.16f - tDist) * 4.0f;
 
                 if (hasParent)
                 {
-                    float pr = cand.r - parentCol.r;
-                    float pg = cand.g - parentCol.g;
-                    float pb = cand.b - parentCol.b;
-                    float pd = 2.2f * pr * pr + 4.0f * pg * pg + 2.8f * pb * pb;
-                    if (pd < 0.55f) minWeightedDist -= (0.55f - pd) * 2.5f;
+                    float pd = ColorDistWeighted(cand, parentCol);
+                    if (pd < 0.70f) score -= (0.70f - pd) * 2.6f;
                 }
                 if (hoverId > 0)
                 {
-                    float hr = cand.r - hoverCol.r;
-                    float hg = cand.g - hoverCol.g;
-                    float hb = cand.b - hoverCol.b;
-                    float hd = 2.2f * hr * hr + 4.0f * hg * hg + 2.8f * hb * hb;
-                    if (hd < 0.50f) minWeightedDist -= (0.50f - hd) * 2.0f;
+                    float hd = ColorDistWeighted(cand, hoverCol);
+                    if (hd < 0.65f) score -= (0.65f - hd) * 2.2f;
                 }
 
-                if (minWeightedDist > bestScore)
+                if (score > bestScore)
                 {
-                    bestScore = minWeightedDist;
+                    bestScore = score;
                     best = cand;
                 }
             }
@@ -6728,8 +6798,10 @@ namespace DoodleEmpiresRU
         internal static Color PickVibrantColor()
         {
             float h = UnityEngine.Random.Range(0f, 1f);
-            float s = UnityEngine.Random.Range(0.64f, 0.95f);
-            float v = UnityEngine.Random.Range(0.70f, 0.98f);
+            float s = UnityEngine.Random.Range(0.58f, 0.88f);
+            float v = (h >= 0.21f && h <= 0.36f)
+                ? UnityEngine.Random.Range(0.38f, 0.54f)
+                : UnityEngine.Random.Range(0.42f, 0.76f);
             return Color.HSVToRGB(h, s, v);
         }
     }
