@@ -20,7 +20,7 @@ using UnityEngine.UI;
 
 namespace DoodleEmpiresRU
 {
-    [BepInPlugin("ru.doodleempires.localization", "Age of Borders Mod", "1.7.1")]
+    [BepInPlugin("ru.doodleempires.localization", "Age of Borders Mod", "1.7.2")]
     public class Plugin : BaseUnityPlugin
     {
         internal const string GameDisplayTitle = "Age of Borders";
@@ -115,7 +115,7 @@ namespace DoodleEmpiresRU
 
             EnsureCyrillicFont();
             SetGameWindowTitle();
-            Log.LogInfo("Age of Borders Mod v1.7.1 initialized. Lang=" + (IsRussian ? "RU" : "EN") + ", MapNames=" + MapNamesEnabled + ", PolTerrain=" + PoliticalTerrainEnabled + ", AutoPause=" + AutoPauseEnabled + ", Tooltip=" + WorldUI.IsTooltipEnabled + ", RefreshHz=" + RefreshTargetHz + ", Entries=" + ExactMap.Count);
+            Log.LogInfo("Age of Borders Mod v1.7.2 initialized. Lang=" + (IsRussian ? "RU" : "EN") + ", MapNames=" + MapNamesEnabled + ", PolTerrain=" + PoliticalTerrainEnabled + ", AutoPause=" + AutoPauseEnabled + ", Tooltip=" + WorldUI.IsTooltipEnabled + ", RefreshHz=" + RefreshTargetHz + ", Entries=" + ExactMap.Count);
         }
 
         private void OnGUI()
@@ -3939,7 +3939,7 @@ namespace DoodleEmpiresRU
                 }
 
                 TryQueueNeighbors(tm, c, targetId);
-                if (_frontier.Count >= 1200) break;
+                if (_frontier.Count >= 2400) break;
             }
         }
 
@@ -3996,15 +3996,16 @@ namespace DoodleEmpiresRU
 
         private static void AddNeighborsToFrontier(TilemapManager tm, Vector3Int cell)
         {
-            if (_frontier.Count >= 1200) return;
             TryQueueNeighbors(tm, cell, -1);
         }
 
         private static void TryQueueNeighbors(TilemapManager tm, Vector3Int cell, int skipKingdomId)
         {
             if (tm == null || tm.tilemap == null || tm.tileDataDict == null) return;
-            for (int d = 0; d < 4; d++)
+            int startDir = UnityEngine.Random.Range(0, 4);
+            for (int k = 0; k < 4; k++)
             {
+                int d = (startDir + k) & 3;
                 Vector3Int nb = cell + _dirs[d];
                 if (IsLandTile(tm, nb))
                 {
@@ -4027,10 +4028,21 @@ namespace DoodleEmpiresRU
 
         private static void EnqueueFrontierTile(TilemapManager tm, Vector3Int pos, int skipKingdomId)
         {
-            if (_frontier.Count >= 1200 || _frontierSet.Contains(pos)) return;
+            if (_frontierSet.Contains(pos)) return;
             TileData td;
             if (!tm.tileDataDict.TryGetValue(pos, out td)) return;
             if (skipKingdomId >= 0 && (td.kingdomIndex == skipKingdomId || td.isProtected)) return;
+
+            if (_frontier.Count >= 2400)
+            {
+                // Keep active front responsive instead of freezing new frontier additions
+                if (skipKingdomId >= 0) return;
+                int repIdx = UnityEngine.Random.Range(0, _frontier.Count);
+                _frontierSet.Remove(_frontier[repIdx]);
+                _frontier[repIdx] = pos;
+                _frontierSet.Add(pos);
+                return;
+            }
 
             _frontier.Add(pos);
             _frontierSet.Add(pos);
@@ -4056,7 +4068,8 @@ namespace DoodleEmpiresRU
             int count = _frontier.Count;
             if (count == 0) return -1;
 
-            int samples = Math.Min(count, 56);
+            int samples = Math.Min(count, 72);
+            int startOff = UnityEngine.Random.Range(0, count);
             int bestIdx = -1;
             float bestScore = float.MinValue;
 
@@ -4067,7 +4080,7 @@ namespace DoodleEmpiresRU
 
             for (int s = 0; s < samples; s++)
             {
-                int idx = count <= 56 ? s : UnityEngine.Random.Range(0, count);
+                int idx = count <= 72 ? ((startOff + s) % count) : UnityEngine.Random.Range(0, count);
                 Vector3Int cell = _frontier[idx];
                 TileData td;
                 if (!tm.tileDataDict.TryGetValue(cell, out td)) continue;
@@ -4089,18 +4102,35 @@ namespace DoodleEmpiresRU
                         friendlyNeighbors++;
                 }
 
+                int friendlyDiag = 0;
+                for (int d = 4; d < 8; d++)
+                {
+                    TileData dtd;
+                    if (tm.tileDataDict.TryGetValue(cell + _dirs8[d], out dtd) && dtd != null && dtd.kingdomIndex == targetId)
+                    {
+                        friendlyDiag++;
+                    }
+                }
+                int friendly8 = friendlyNeighbors + friendlyDiag;
+
                 float price = splitOnly ? 1f : GetDrawPrice(mb, td, nation);
-                float score = (1.6f / price) + friendlyNeighbors * 0.62f + UnityEngine.Random.Range(0f, 0.22f);
+                float score = (1.6f / price) + friendlyNeighbors * 0.55f + UnityEngine.Random.Range(0f, 0.25f);
 
-                // Cleanly fill pockets/enclaves so borders avoid Swiss-cheese holes
-                if (friendlyNeighbors >= 3) score += 1.45f;
-                else if (friendlyNeighbors == 2) score += 0.55f;
+                // Shape cohesion: strongly flatten 1-2px horizontal/vertical spikes and advance as compact natural fronts
+                if (friendlyNeighbors >= 3) score += 2.60f;
+                else if (friendlyNeighbors == 2) score += 1.25f;
+                else if (friendlyNeighbors == 1)
+                {
+                    if (friendly8 <= 1) score -= 2.85f;
+                    else if (friendly8 == 2) score -= 1.35f;
+                    else score += 0.35f;
+                }
 
-                // Continuous front momentum: gentle cohesion without locking onto a single corridor
+                // Regional cohesion without chasing single-pixel arrow tips
                 if (!splitOnly && _hasLastPainted)
                 {
                     int md = Math.Abs(cell.x - _lastPaintedCell.x) + Math.Abs(cell.y - _lastPaintedCell.y);
-                    if (md <= 6) score += 0.55f * (1f - md / 7f);
+                    if (md <= 12) score += 0.35f;
                 }
 
                 if (!splitOnly)

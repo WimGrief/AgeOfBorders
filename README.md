@@ -1,4 +1,4 @@
-# Age of Borders (v1.7.1)
+# Age of Borders (v1.7.2)
 
 ![Age of Borders Splash](assets/age_of_borders_splash_preview.png)
 
@@ -51,7 +51,7 @@
 ## Как проверить код и запустить
 
 ### Структура репозитория
-- [`src/DoodleEmpiresRU.cs`](src/DoodleEmpiresRU.cs) — полный исходный код плагина (**v1.7.1**).
+- [`src/DoodleEmpiresRU.cs`](src/DoodleEmpiresRU.cs) — полный исходный код плагина (**v1.7.2**).
 - [`assets/`](assets/) — файл локализации `translations.tsv`, шрифт `PlaypenSans-ExtraBold.ttf`, иконка и арт заставки.
 - [`tools/BuildSplashDxt5.cs`](tools/BuildSplashDxt5.cs) — открытая утилита упаковки PNG/JPG в DXT5 `globalgamemanagers.assets.resS`.
 - [`build.bat`](build.bat) / [`install_to_game.bat`](install_to_game.bat) — сборка `DoodleEmpiresRU.dll` из исходника стандартным компилятором Windows `.NET Framework 4.x` (`csc.exe`).
