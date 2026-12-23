@@ -20,7 +20,7 @@ using UnityEngine.UI;
 
 namespace DoodleEmpiresRU
 {
-    [BepInPlugin("ru.doodleempires.localization", "Age of Borders Mod", "1.7.2")]
+    [BepInPlugin("ru.doodleempires.localization", "Age of Borders Mod", "1.7.3")]
     public class Plugin : BaseUnityPlugin
     {
         internal const string GameDisplayTitle = "Age of Borders";
@@ -115,7 +115,7 @@ namespace DoodleEmpiresRU
 
             EnsureCyrillicFont();
             SetGameWindowTitle();
-            Log.LogInfo("Age of Borders Mod v1.7.2 initialized. Lang=" + (IsRussian ? "RU" : "EN") + ", MapNames=" + MapNamesEnabled + ", PolTerrain=" + PoliticalTerrainEnabled + ", AutoPause=" + AutoPauseEnabled + ", Tooltip=" + WorldUI.IsTooltipEnabled + ", RefreshHz=" + RefreshTargetHz + ", Entries=" + ExactMap.Count);
+            Log.LogInfo("Age of Borders Mod v1.7.3 initialized. Lang=" + (IsRussian ? "RU" : "EN") + ", MapNames=" + MapNamesEnabled + ", PolTerrain=" + PoliticalTerrainEnabled + ", AutoPause=" + AutoPauseEnabled + ", Tooltip=" + WorldUI.IsTooltipEnabled + ", RefreshHz=" + RefreshTargetHz + ", Entries=" + ExactMap.Count);
         }
 
         private void OnGUI()
@@ -3005,11 +3005,6 @@ namespace DoodleEmpiresRU
                 }
             }
 
-            if (tm.modeText != null && tm.modeText.text != "Political Mode" && tm.modeText.text != "Политический режим")
-            {
-                tm.switchPolitical();
-            }
-
             HashSet<Vector3Int> myTiles;
             tm.nationTiles.TryGetValue(targetId, out myTiles);
 
@@ -4944,6 +4939,22 @@ namespace DoodleEmpiresRU
             public int LastSeenGen;
         }
 
+        private struct LabelEntry
+        {
+            public string Key;
+            public string Name;
+            public HashSet<Vector3Int> Tiles;
+            public bool Dirty;
+        }
+
+        private struct LabelBox
+        {
+            public float Cx;
+            public float Cy;
+            public float Hw;
+            public float Hh;
+        }
+
         private const float CanvasScale = 0.1f;
         private static Transform _container;
         private static Canvas _canvas;
@@ -4954,6 +4965,8 @@ namespace DoodleEmpiresRU
         private static readonly List<string> _boundKeys = new List<string>();
         private static readonly List<string> _pruneKeys = new List<string>();
         private static readonly HashSet<int> _dirtyNations = new HashSet<int>();
+        private static readonly List<LabelEntry> _rebuildEntries = new List<LabelEntry>(64);
+        private static readonly List<LabelBox> _placedBoxes = new List<LabelBox>(64);
 
         private static TMP_FontAsset _labelPrimaryFont;
         private static TMP_FontAsset _labelFallbackFont;
@@ -5167,13 +5180,13 @@ namespace DoodleEmpiresRU
             if (curMode != _lastMode)
             {
                 _lastMode = curMode;
-                _states.Clear();
                 _boundKeys.Clear();
                 _dirtyNations.Clear();
                 _forceGeoRefresh = true;
                 _dirtyNonPol = true;
                 _animating = false;
                 _dirty = true;
+                _lodDirty = true;
                 _nextRefreshTime = 0f;
             }
 
@@ -5230,6 +5243,7 @@ namespace DoodleEmpiresRU
             float viewH = Math.Max(0.5f, ortho * 2f);
             float viewW = viewH * Math.Max(0.5f, cam.aspect);
 
+            _placedBoxes.Clear();
             int count = Math.Min(_boundKeys.Count, Math.Min(_pool.Count, _poolCg.Count));
             for (int i = 0; i < count; i++)
             {
@@ -5241,12 +5255,53 @@ namespace DoodleEmpiresRU
                 LabelState st;
                 if (!_states.TryGetValue(key, out st) || !st.Initialized) continue;
 
-                float screenFrac = Math.Max(st.CurW / viewW, (st.CurH * 1.35f) / viewH);
+                float screenFrac = Math.Max(st.CurW / viewW, (st.CurH * 1.4f) / viewH);
                 // Dwarf nations fade out when zoomed far out and fade in as camera zooms closer
-                float fadeSmall = SmoothStep01((screenFrac - 0.038f) / (0.082f - 0.038f));
+                float fadeSmall = SmoothStep01((screenFrac - 0.040f) / (0.088f - 0.040f));
                 // Giant nations smoothly fade out when zoomed closely inside their borders
-                float fadeLarge = 1f - SmoothStep01((screenFrac - 0.50f) / (0.88f - 0.50f));
+                float fadeLarge = 1f - SmoothStep01((screenFrac - 0.40f) / (0.72f - 0.40f));
                 float alpha = fadeSmall * fadeLarge;
+
+                if (alpha > 0.16f)
+                {
+                    double rad = Math.Abs(st.CurAngle) * Math.PI / 180.0;
+                    float cos = (float)Math.Cos(rad);
+                    float sin = (float)Math.Sin(rad);
+                    float hw = Math.Max(0.25f, (cos * st.CurW + sin * st.CurH) * 0.42f);
+                    float hh = Math.Max(0.20f, (sin * st.CurW + cos * st.CurH) * 0.42f);
+                    float myArea = 4f * hw * hh;
+                    bool occluded = false;
+
+                    for (int j = 0; j < _placedBoxes.Count; j++)
+                    {
+                        LabelBox pb = _placedBoxes[j];
+                        float ox = Math.Min(st.CurX + hw, pb.Cx + pb.Hw) - Math.Max(st.CurX - hw, pb.Cx - pb.Hw);
+                        if (ox <= 0f) continue;
+                        float oy = Math.Min(st.CurY + hh, pb.Cy + pb.Hh) - Math.Max(st.CurY - hh, pb.Cy - pb.Hh);
+                        if (oy <= 0f) continue;
+
+                        float pbArea = 4f * pb.Hw * pb.Hh;
+                        if (ox * oy > Math.Min(myArea, pbArea) * 0.18f)
+                        {
+                            occluded = true;
+                            break;
+                        }
+                    }
+
+                    if (occluded)
+                    {
+                        alpha = 0f;
+                    }
+                    else if (alpha >= 0.32f)
+                    {
+                        LabelBox box;
+                        box.Cx = st.CurX;
+                        box.Cy = st.CurY;
+                        box.Hw = hw;
+                        box.Hh = hh;
+                        _placedBoxes.Add(box);
+                    }
+                }
 
                 if (Math.Abs(cg.alpha - alpha) > 0.008f)
                 {
@@ -5385,6 +5440,13 @@ namespace DoodleEmpiresRU
             return _pool[idx];
         }
 
+        private static int CompareLabelEntryDesc(LabelEntry a, LabelEntry b)
+        {
+            int ca = a.Tiles != null ? a.Tiles.Count : 0;
+            int cb = b.Tiles != null ? b.Tiles.Count : 0;
+            return cb.CompareTo(ca);
+        }
+
         private static bool IsNeutralLabel(int id, string name)
         {
             if (id <= 0 || string.IsNullOrEmpty(name)) return true;
@@ -5415,7 +5477,7 @@ namespace DoodleEmpiresRU
 
             _rebuildGen++;
             _boundKeys.Clear();
-            int used = 0;
+            _rebuildEntries.Clear();
             if (mode == "P" && tm.nations != null && tm.nationTiles != null)
             {
                 for (int i = 0; i < tm.nations.Count; i++)
@@ -5425,8 +5487,12 @@ namespace DoodleEmpiresRU
                     HashSet<Vector3Int> tiles;
                     if (tm.nationTiles.TryGetValue(n.ID, out tiles) && tiles != null && tiles.Count > 0)
                     {
-                        bool entityDirty = forceAll || _dirtyNations.Contains(n.ID);
-                        PlaceLabel(used++, "P:" + n.ID, n.name, tiles, tm, entityDirty);
+                        LabelEntry e;
+                        e.Key = "P:" + n.ID;
+                        e.Name = n.name;
+                        e.Tiles = tiles;
+                        e.Dirty = forceAll || _dirtyNations.Contains(n.ID);
+                        _rebuildEntries.Add(e);
                     }
                 }
             }
@@ -5438,7 +5504,14 @@ namespace DoodleEmpiresRU
                     if (o == null || IsNeutralLabel(o.ID, o.name)) continue;
                     HashSet<Vector3Int> tiles;
                     if (tm.originTiles.TryGetValue(o.ID, out tiles) && tiles != null && tiles.Count > 0)
-                        PlaceLabel(used++, "O:" + o.ID, o.name, tiles, tm, forceAll || _dirtyNonPol);
+                    {
+                        LabelEntry e;
+                        e.Key = "O:" + o.ID;
+                        e.Name = o.name;
+                        e.Tiles = tiles;
+                        e.Dirty = forceAll || _dirtyNonPol;
+                        _rebuildEntries.Add(e);
+                    }
                 }
             }
             else if (mode == "F" && tm.faiths != null && tm.faithTiles != null)
@@ -5449,7 +5522,14 @@ namespace DoodleEmpiresRU
                     if (f == null || f.isDead || IsNeutralLabel(f.ID, f.name)) continue;
                     HashSet<Vector3Int> tiles;
                     if (tm.faithTiles.TryGetValue(f.ID, out tiles) && tiles != null && tiles.Count > 0)
-                        PlaceLabel(used++, "F:" + f.ID, f.name, tiles, tm, forceAll || _dirtyNonPol);
+                    {
+                        LabelEntry e;
+                        e.Key = "F:" + f.ID;
+                        e.Name = f.name;
+                        e.Tiles = tiles;
+                        e.Dirty = forceAll || _dirtyNonPol;
+                        _rebuildEntries.Add(e);
+                    }
                 }
             }
             else if (mode == "G" && tm.groups != null && tm.groupTiles != null)
@@ -5460,8 +5540,27 @@ namespace DoodleEmpiresRU
                     if (g == null || IsNeutralLabel(g.ID, g.name)) continue;
                     HashSet<Vector3Int> tiles;
                     if (tm.groupTiles.TryGetValue(g.ID, out tiles) && tiles != null && tiles.Count > 0)
-                        PlaceLabel(used++, "G:" + g.ID, g.name, tiles, tm, forceAll || _dirtyNonPol);
+                    {
+                        LabelEntry e;
+                        e.Key = "G:" + g.ID;
+                        e.Name = g.name;
+                        e.Tiles = tiles;
+                        e.Dirty = forceAll || _dirtyNonPol;
+                        _rebuildEntries.Add(e);
+                    }
                 }
+            }
+
+            if (_rebuildEntries.Count > 1)
+            {
+                _rebuildEntries.Sort(CompareLabelEntryDesc);
+            }
+
+            int used = 0;
+            for (int i = 0; i < _rebuildEntries.Count; i++)
+            {
+                LabelEntry e = _rebuildEntries[i];
+                PlaceLabel(used++, e.Key, e.Name, e.Tiles, tm, e.Dirty);
             }
 
             _dirtyNations.Clear();
@@ -5600,7 +5699,7 @@ namespace DoodleEmpiresRU
                 varTotal /= n;
 
                 // Fast density probe (~28 * 90 = ~2500 checks instead of 32000) to locate mainland core
-                double probeRadSq = Math.Max(unitW * unitW * 16.0, varTotal * 0.45);
+                double probeRadSq = Math.Max(unitW * unitW * 12.0, varTotal * 0.22);
                 int bestIdx = 0;
                 double bestScore = -1.0;
                 int probeStep = Math.Max(1, n / 28);
@@ -5623,7 +5722,7 @@ namespace DoodleEmpiresRU
                 }
                 denseAnchor = _samplePts[bestIdx];
 
-                double keepRadSq = Math.Max(unitW * unitW * 64.0, varTotal * 4.5);
+                double keepRadSq = Math.Max(unitW * unitW * 36.0, varTotal * 2.0);
                 _clusterPts.Clear();
                 double cSumX = 0, cSumY = 0;
                 for (int j = 0; j < n; j++)
@@ -5662,17 +5761,17 @@ namespace DoodleEmpiresRU
 
             double trace = cxx + cyy;
             double diff = cxx - cyy;
-            double biasedDiff = diff + 0.14 * trace;
+            double biasedDiff = diff + 0.22 * trace;
             double angleRad = 0.5 * Math.Atan2(2.0 * cxy, biasedDiff);
             float angleDeg = (float)(angleRad * 180.0 / Math.PI);
 
             if (hasPrev)
             {
-                if (angleDeg > 60f && prevSt.TgtAngle < -35f) angleDeg -= 180f;
-                else if (angleDeg < -60f && prevSt.TgtAngle > 35f) angleDeg += 180f;
+                if (angleDeg > 55f && prevSt.TgtAngle < -30f) angleDeg -= 180f;
+                else if (angleDeg < -55f && prevSt.TgtAngle > 30f) angleDeg += 180f;
             }
-            if (angleDeg > 52f) angleDeg = 52f;
-            else if (angleDeg < -52f) angleDeg = -52f;
+            if (angleDeg > 36f) angleDeg = 36f;
+            else if (angleDeg < -36f) angleDeg = -36f;
             angleRad = angleDeg * Math.PI / 180.0;
 
             double cosA = Math.Cos(angleRad);
@@ -5695,17 +5794,20 @@ namespace DoodleEmpiresRU
                 if (v > maxV) maxV = v;
             }
 
-            double spanMajor = Math.Min(maxU - minU, 3.2 * Math.Sqrt(varMajor / m));
-            double spanMinor = Math.Min(maxV - minV, 3.2 * Math.Sqrt(varMinor / m));
+            double spanMajor = Math.Min(maxU - minU, 2.55 * Math.Sqrt(varMajor / m));
+            double spanMinor = Math.Min(maxV - minV, 2.25 * Math.Sqrt(varMinor / m));
 
-            float boxW = Math.Max(unitW * 2.6f, (float)spanMajor * 0.88f);
-            float boxH = Math.Max(unitW * 1.2f, (float)spanMinor * 0.80f);
-            if (boxH > boxW * 0.68f) boxH = boxW * 0.68f;
+            float boxW = Math.Min(unitW * 38f, Math.Max(unitW * 2.4f, (float)spanMajor * 0.72f));
+            float boxH = Math.Max(unitW * 1.15f, (float)spanMinor * 0.54f);
+            if (boxH > boxW * 0.29f) boxH = boxW * 0.29f;
+            if (boxH > unitW * 7.2f) boxH = unitW * 7.2f;
+            int charLen = Math.Max(4, prevSt.UpperName != null ? prevSt.UpperName.Length : 4);
+            float maxByLen = boxW * (2.1f / charLen);
+            if (boxH > maxByLen) boxH = Math.Max(unitW * 1.05f, maxByLen);
 
             Vector3Int centerCell = map.WorldToCell(new Vector3((float)mx, (float)my, 0f));
             if (!tiles.Contains(centerCell) && m > 0)
             {
-                double minDistSq = double.MaxValue;
                 double bestScore = double.MaxValue;
                 Vector3 closest = activePts[0];
                 for (int j = 0; j < m; j++)
@@ -5713,20 +5815,15 @@ namespace DoodleEmpiresRU
                     double dx = activePts[j].x - mx;
                     double dy = activePts[j].y - my;
                     double dSq = dx * dx + dy * dy;
-                    if (dSq < minDistSq) minDistSq = dSq;
 
                     double adx = activePts[j].x - denseAnchor.x;
                     double ady = activePts[j].y - denseAnchor.y;
-                    double score = dSq + 0.15 * (adx * adx + ady * ady);
+                    double score = dSq + 0.18 * (adx * adx + ady * ady);
                     if (score < bestScore) { bestScore = score; closest = activePts[j]; }
                 }
 
-                double deepSeaThresholdSq = Math.Max(unitW * unitW * 25.0, varTotal * 0.18);
-                if (minDistSq > deepSeaThresholdSq)
-                {
-                    mx = closest.x;
-                    my = closest.y;
-                }
+                mx = closest.x;
+                my = closest.y;
             }
 
             prevSt.LastTileCount = tiles.Count;
@@ -5779,7 +5876,7 @@ namespace DoodleEmpiresRU
                 st.SizeInit = true;
                 rt.localScale = Vector3.one;
                 rt.sizeDelta = new Vector2(curW / CanvasScale, curH / CanvasScale);
-                tmp.fontSizeMax = Math.Max(4f, (curH / CanvasScale) * 0.90f);
+                tmp.fontSizeMax = Math.Max(3.5f, (curH / CanvasScale) * 0.74f);
                 tmp.fontSizeMin = 0.8f;
             }
             else
@@ -5851,6 +5948,20 @@ namespace DoodleEmpiresRU
         private static bool _dirtyO = true;
         private static bool _dirtyF = true;
         private static bool _dirtyG = true;
+        private static readonly HashSet<Vector3Int> _pendingP = new HashSet<Vector3Int>();
+        private static readonly HashSet<Vector3Int> _pendingO = new HashSet<Vector3Int>();
+        private static readonly HashSet<Vector3Int> _pendingF = new HashSet<Vector3Int>();
+        private static readonly HashSet<Vector3Int> _pendingG = new HashSet<Vector3Int>();
+        private static readonly List<Vector3Int> _chunkKeys = new List<Vector3Int>(1024);
+        private static readonly List<Vector3Int> _landKeys = new List<Vector3Int>(1024);
+        private static int _cachedKeysDictCount = -1;
+        private static bool _layerScanActive;
+        private static char _layerScanMode = '\0';
+        private static int _layerScanIndex;
+        private static bool _terrainTaskActive;
+        private static bool _terrainTaskToPastel;
+        private static int _terrainTaskIndex;
+        private static readonly Color[] _terrainPastelColors = new Color[8];
         private static char _lastActiveMode = '\0';
         private static int _lastDictCount;
         private static float _stableReadyTime;
@@ -5910,6 +6021,19 @@ namespace DoodleEmpiresRU
             _dirtyO = true;
             _dirtyF = true;
             _dirtyG = true;
+            _pendingP.Clear();
+            _pendingO.Clear();
+            _pendingF.Clear();
+            _pendingG.Clear();
+            _chunkKeys.Clear();
+            _landKeys.Clear();
+            _cachedKeysDictCount = -1;
+            _layerScanActive = false;
+            _layerScanMode = '\0';
+            _layerScanIndex = 0;
+            _terrainTaskActive = false;
+            _terrainTaskToPastel = false;
+            _terrainTaskIndex = 0;
             _lastActiveMode = '\0';
             _lastDictCount = 0;
             _stableReadyTime = 0f;
@@ -5938,6 +6062,13 @@ namespace DoodleEmpiresRU
             _dirtyO = true;
             _dirtyF = true;
             _dirtyG = true;
+            _pendingP.Clear();
+            _pendingO.Clear();
+            _pendingF.Clear();
+            _pendingG.Clear();
+            _layerScanActive = false;
+            _layerScanMode = '\0';
+            _layerScanIndex = 0;
         }
 
         internal static void InvalidateColorCache()
@@ -6083,14 +6214,267 @@ namespace DoodleEmpiresRU
         internal static bool IsTargetTilemap(Tilemap map)
         {
             if (!Plugin.PoliticalTerrainEnabled || BypassSetColorPrefix || _tm == null || map == null) return false;
-            char active = GetActiveLayerChar(_tm);
-            return active != '\0' && map == GetLayerTilemap(_tm, active);
+            return GetLayerMode(map) != '\0';
         }
 
         internal static void OnSwitchPolitical(TilemapManager tm) { OnSwitchLayer(tm, 'P'); }
         internal static void OnSwitchOrigins(TilemapManager tm) { OnSwitchLayer(tm, 'O'); }
         internal static void OnSwitchFaiths(TilemapManager tm) { OnSwitchLayer(tm, 'F'); }
         internal static void OnSwitchGroups(TilemapManager tm) { OnSwitchLayer(tm, 'G'); }
+
+        private static HashSet<Vector3Int> GetPendingSet(char mode)
+        {
+            if (mode == 'P') return _pendingP;
+            if (mode == 'O') return _pendingO;
+            if (mode == 'F') return _pendingF;
+            if (mode == 'G') return _pendingG;
+            return null;
+        }
+
+        private static bool IsLayerFullDirty(char mode)
+        {
+            if (mode == 'P') return _needsRefresh;
+            if (mode == 'O') return _dirtyO;
+            if (mode == 'F') return _dirtyF;
+            if (mode == 'G') return _dirtyG;
+            return false;
+        }
+
+        private static void SetLayerFullDirty(char mode, bool val)
+        {
+            if (mode == 'P') _needsRefresh = val;
+            else if (mode == 'O') _dirtyO = val;
+            else if (mode == 'F') _dirtyF = val;
+            else if (mode == 'G') _dirtyG = val;
+        }
+
+        private static void QueueCellForInactiveLayer(char mode, Vector3Int pos)
+        {
+            if (IsLayerFullDirty(mode)) return;
+            HashSet<Vector3Int> set = GetPendingSet(mode);
+            if (set == null) return;
+            if (set.Count >= 6000)
+            {
+                set.Clear();
+                SetLayerFullDirty(mode, true);
+                return;
+            }
+            set.Add(pos);
+        }
+
+        private static void EnsureCachedKeys(TilemapManager tm)
+        {
+            if (tm == null || tm.tileDataDict == null) return;
+            int cnt = tm.tileDataDict.Count;
+            if (_cachedKeysDictCount == cnt && _chunkKeys.Count == cnt) return;
+            _cachedKeysDictCount = cnt;
+            _chunkKeys.Clear();
+            _landKeys.Clear();
+            if (_chunkKeys.Capacity < cnt) _chunkKeys.Capacity = cnt;
+            foreach (KeyValuePair<Vector3Int, TileData> kv in tm.tileDataDict)
+            {
+                _chunkKeys.Add(kv.Key);
+                TileData td = kv.Value;
+                if (td != null && td.terrainIndex != 3)
+                {
+                    _landKeys.Add(kv.Key);
+                }
+            }
+        }
+
+        private static void FlushPendingCells(TilemapManager tm, char mode)
+        {
+            if (tm == null || tm.tileDataDict == null) return;
+            HashSet<Vector3Int> pending = GetPendingSet(mode);
+            if (pending == null || pending.Count == 0) return;
+            Tilemap targetMap = GetLayerTilemap(tm, mode);
+            if (targetMap == null)
+            {
+                pending.Clear();
+                return;
+            }
+
+            SyncVanillaFields(tm);
+            EnsureLayersAndOrder(tm, Plugin.PoliticalTerrainEnabled);
+            InvalidateColorCache();
+            bool usePol = Plugin.PoliticalTerrainEnabled;
+            BypassSetColorPrefix = true;
+            try
+            {
+                foreach (Vector3Int pos in pending)
+                {
+                    TileData td;
+                    if (tm.tileDataDict.TryGetValue(pos, out td) && td != null)
+                    {
+                        targetMap.SetColor(pos, ComputeLayerColor(tm, pos, td, mode, usePol));
+                    }
+                }
+            }
+            finally
+            {
+                BypassSetColorPrefix = false;
+            }
+            pending.Clear();
+        }
+
+        private static void StartLayerScan(TilemapManager tm, char mode, int immediateBudget)
+        {
+            if (tm == null || tm.tileDataDict == null || tm.tileDataDict.Count == 0) return;
+            if (GetLayerTilemap(tm, mode) == null) return;
+
+            EnsureCachedKeys(tm);
+            SyncVanillaFields(tm);
+            EnsureLayersAndOrder(tm, Plugin.PoliticalTerrainEnabled);
+            InvalidateColorCache();
+
+            _layerScanActive = true;
+            _layerScanMode = mode;
+            _layerScanIndex = 0;
+            HashSet<Vector3Int> pending = GetPendingSet(mode);
+            if (pending != null) pending.Clear();
+
+            if (immediateBudget > 0)
+            {
+                StepLayerScan(tm, immediateBudget);
+            }
+        }
+
+        private static void StepLayerScan(TilemapManager tm, int budget)
+        {
+            if (!_layerScanActive || tm == null || tm.tileDataDict == null)
+            {
+                _layerScanActive = false;
+                return;
+            }
+
+            Tilemap targetMap = GetLayerTilemap(tm, _layerScanMode);
+            if (targetMap == null)
+            {
+                _layerScanActive = false;
+                return;
+            }
+
+            EnsureCachedKeys(tm);
+            int total = _chunkKeys.Count;
+            if (_layerScanIndex >= total)
+            {
+                _layerScanActive = false;
+                SetLayerFullDirty(_layerScanMode, false);
+                FlushPendingCells(tm, _layerScanMode);
+                return;
+            }
+
+            int end = _layerScanIndex + budget;
+            if (end > total) end = total;
+            bool usePol = Plugin.PoliticalTerrainEnabled;
+
+            BypassSetColorPrefix = true;
+            try
+            {
+                for (int i = _layerScanIndex; i < end; i++)
+                {
+                    Vector3Int pos = _chunkKeys[i];
+                    TileData td;
+                    if (tm.tileDataDict.TryGetValue(pos, out td) && td != null)
+                    {
+                        targetMap.SetColor(pos, ComputeLayerColor(tm, pos, td, _layerScanMode, usePol));
+                    }
+                }
+            }
+            finally
+            {
+                BypassSetColorPrefix = false;
+            }
+
+            _layerScanIndex = end;
+            if (_layerScanIndex >= total)
+            {
+                _layerScanActive = false;
+                SetLayerFullDirty(_layerScanMode, false);
+                FlushPendingCells(tm, _layerScanMode);
+            }
+        }
+
+        private static void StartTerrainTask(TilemapManager tm, bool toPastel, int immediateBudget)
+        {
+            if (tm == null || tm.terrainMap == null || tm.tileDataDict == null) return;
+            if (toPastel && _terrainPastelApplied) return;
+            if (!toPastel && !_terrainPastelApplied) return;
+
+            if (toPastel)
+            {
+                CaptureOriginalTerrainPalette(tm);
+                if (!_origTerrainCaptured) return;
+                Color parchment = new Color(0.91f, 0.88f, 0.78f, 1f);
+                for (int i = 0; i < 8; i++)
+                {
+                    if (_hasOrigTerrainColor[i])
+                    {
+                        float blend = (i == 2 || i == 1) ? 0.30f : 0.48f;
+                        _terrainPastelColors[i] = Color.Lerp(_origTerrainColors[i], parchment, blend);
+                        _terrainPastelColors[i].a = _origTerrainColors[i].a;
+                    }
+                }
+            }
+            else if (!_origTerrainCaptured)
+            {
+                _terrainPastelApplied = false;
+                return;
+            }
+
+            EnsureCachedKeys(tm);
+            _terrainTaskActive = true;
+            _terrainTaskToPastel = toPastel;
+            _terrainTaskIndex = 0;
+
+            if (immediateBudget > 0)
+            {
+                StepTerrainTask(tm, immediateBudget);
+            }
+        }
+
+        private static void StepTerrainTask(TilemapManager tm, int budget)
+        {
+            if (!_terrainTaskActive || tm == null || tm.terrainMap == null || tm.tileDataDict == null)
+            {
+                _terrainTaskActive = false;
+                return;
+            }
+
+            EnsureCachedKeys(tm);
+            int total = _landKeys.Count;
+            if (_terrainTaskIndex >= total)
+            {
+                _terrainTaskActive = false;
+                _terrainPastelApplied = _terrainTaskToPastel;
+                return;
+            }
+
+            int end = _terrainTaskIndex + budget;
+            if (end > total) end = total;
+            Color[] pal = _terrainTaskToPastel ? _terrainPastelColors : _origTerrainColors;
+
+            for (int i = _terrainTaskIndex; i < end; i++)
+            {
+                Vector3Int pos = _landKeys[i];
+                TileData td;
+                if (tm.tileDataDict.TryGetValue(pos, out td) && td != null)
+                {
+                    int ti = td.terrainIndex;
+                    if (ti >= 0 && ti < 8 && _hasOrigTerrainColor[ti])
+                    {
+                        tm.terrainMap.SetColor(pos, pal[ti]);
+                    }
+                }
+            }
+
+            _terrainTaskIndex = end;
+            if (_terrainTaskIndex >= total)
+            {
+                _terrainTaskActive = false;
+                _terrainPastelApplied = _terrainTaskToPastel;
+            }
+        }
 
         private static void OnSwitchLayer(TilemapManager tm, char mode)
         {
@@ -6100,16 +6484,19 @@ namespace DoodleEmpiresRU
             EnsureLayersAndOrder(tm, Plugin.PoliticalTerrainEnabled);
             if (Plugin.PoliticalTerrainEnabled)
             {
-                ApplyPastelTerrainMap(tm);
-                bool need = (mode == 'P' && _needsRefresh) || (mode == 'O' && _dirtyO) || (mode == 'F' && _dirtyF) || (mode == 'G' && _dirtyG);
-                if (need)
+                StartTerrainTask(tm, true, 12000);
+                if (IsLayerFullDirty(mode))
                 {
-                    RefreshLayerTiles(tm, mode);
+                    StartLayerScan(tm, mode, 4500);
+                }
+                else
+                {
+                    FlushPendingCells(tm, mode);
                 }
             }
             else
             {
-                RestoreOriginalTerrainMap(tm);
+                StartTerrainTask(tm, false, 12000);
                 if (tm.terrainMap != null && tm.terrainMap.gameObject.activeSelf)
                     tm.terrainMap.gameObject.SetActive(false);
             }
@@ -6118,10 +6505,11 @@ namespace DoodleEmpiresRU
         internal static void OnSwitchTerrain(TilemapManager tm)
         {
             DiplomacyFocusId = 0;
+            _layerScanActive = false;
             if (tm != null && tm.terrainMap != null)
             {
                 tm.terrainMap.color = Color.white;
-                RestoreOriginalTerrainMap(tm);
+                StartTerrainTask(tm, false, 12000);
             }
         }
 
@@ -6131,25 +6519,21 @@ namespace DoodleEmpiresRU
             if (tm != _tm)
             {
                 _tm = tm;
-                _needsRefresh = true;
-                _dirtyO = true;
-                _dirtyF = true;
-                _dirtyG = true;
+                MarkRefresh();
                 _lastActiveMode = '\0';
                 _lastDictCount = 0;
+                _cachedKeysDictCount = -1;
+                _terrainTaskActive = false;
                 _stableReadyTime = Time.unscaledTime + 0.03f;
                 _nextProbeTime = 0f;
-                _hasProbeCell = false;
-                InvalidateColorCache();
             }
 
             if (tm.loadScreen != null && tm.loadScreen.activeInHierarchy)
             {
-                _needsRefresh = true;
-                _dirtyO = true;
-                _dirtyF = true;
-                _dirtyG = true;
+                MarkRefresh();
                 _lastDictCount = 0;
+                _cachedKeysDictCount = -1;
+                _terrainTaskActive = false;
                 _stableReadyTime = Time.unscaledTime + 0.03f;
                 return;
             }
@@ -6158,11 +6542,9 @@ namespace DoodleEmpiresRU
             if (dictCount != _lastDictCount)
             {
                 _lastDictCount = dictCount;
-                _needsRefresh = true;
-                _dirtyO = true;
-                _dirtyF = true;
-                _dirtyG = true;
-                _hasProbeCell = false;
+                MarkRefresh();
+                _cachedKeysDictCount = -1;
+                _terrainTaskActive = false;
                 _stableReadyTime = Time.unscaledTime + 0.03f;
                 return;
             }
@@ -6178,9 +6560,23 @@ namespace DoodleEmpiresRU
                 EnsureLayersAndOrder(tm, true);
             }
 
-            if (activeMode == '\0' || dictCount == 0) return;
+            if (dictCount == 0) return;
 
-            if (activeMode == 'P' && !_needsRefresh && Plugin.PoliticalTerrainEnabled && Time.unscaledTime >= _nextProbeTime)
+            if (Time.unscaledTime >= _stableReadyTime)
+            {
+                if (_terrainTaskActive)
+                {
+                    StepTerrainTask(tm, 20000);
+                }
+                else if (Plugin.PoliticalTerrainEnabled && activeMode != '\0' && !_terrainPastelApplied)
+                {
+                    StartTerrainTask(tm, true, 12000);
+                }
+            }
+
+            if (activeMode == '\0') return;
+
+            if (activeMode == 'P' && !_needsRefresh && !_layerScanActive && Plugin.PoliticalTerrainEnabled && Time.unscaledTime >= _nextProbeTime)
             {
                 _nextProbeTime = Time.unscaledTime + 0.45f;
                 if (!_hasProbeCell)
@@ -6208,23 +6604,38 @@ namespace DoodleEmpiresRU
                     else if (tm.tilemap.GetColor(_probeCell).a > 0.05f)
                     {
                         _needsRefresh = true;
+                        _pendingP.Clear();
                         _stableReadyTime = 0f;
                     }
                 }
             }
 
-            bool dirtyActive = (activeMode == 'P' && _needsRefresh) ||
-                               (activeMode == 'O' && _dirtyO) ||
-                               (activeMode == 'F' && _dirtyF) ||
-                               (activeMode == 'G' && _dirtyG);
-
-            if (dirtyActive && Time.unscaledTime >= _stableReadyTime)
+            if (Time.unscaledTime >= _stableReadyTime)
             {
-                RefreshLayerTiles(tm, activeMode);
-            }
-            else if (Plugin.PoliticalTerrainEnabled && !_terrainPastelApplied && Time.unscaledTime >= _stableReadyTime)
-            {
-                ApplyPastelTerrainMap(tm);
+                if (_layerScanActive)
+                {
+                    if (_layerScanMode == activeMode)
+                    {
+                        StepLayerScan(tm, 7000);
+                    }
+                    else if (IsLayerFullDirty(activeMode))
+                    {
+                        StartLayerScan(tm, activeMode, 4500);
+                    }
+                    else
+                    {
+                        _layerScanActive = false;
+                        FlushPendingCells(tm, activeMode);
+                    }
+                }
+                else if (IsLayerFullDirty(activeMode))
+                {
+                    StartLayerScan(tm, activeMode, 4500);
+                }
+                else
+                {
+                    FlushPendingCells(tm, activeMode);
+                }
             }
         }
 
@@ -6233,35 +6644,45 @@ namespace DoodleEmpiresRU
             if (!Plugin.PoliticalTerrainEnabled || tm == null || tm.tileDataDict == null) return;
             _tm = tm;
             char activeMode = GetActiveLayerChar(tm);
-            if (activeMode != 'P') _needsRefresh = true;
-            if (activeMode != 'O') _dirtyO = true;
-            if (activeMode != 'F') _dirtyF = true;
-            if (activeMode != 'G') _dirtyG = true;
 
             Tilemap activeMap = GetLayerTilemap(tm, activeMode);
-            if (activeMap == null) return;
-
-            BypassSetColorPrefix = true;
-            try
+            if (activeMap != null)
             {
-                for (int dx = -2; dx <= 2; dx++)
+                BypassSetColorPrefix = true;
+                try
                 {
-                    int rem = 2 - Math.Abs(dx);
-                    for (int dy = -rem; dy <= rem; dy++)
+                    for (int dx = -2; dx <= 2; dx++)
                     {
-                        if (dx == 0 && dy == 0) continue;
-                        Vector3Int nb = new Vector3Int(loc.x + dx, loc.y + dy, loc.z);
-                        TileData ntd;
-                        if (tm.tileDataDict.TryGetValue(nb, out ntd) && ntd != null && GetLayerOwner(ntd, activeMode) > 0)
+                        int rem = 2 - Math.Abs(dx);
+                        for (int dy = -rem; dy <= rem; dy++)
                         {
-                            activeMap.SetColor(nb, ComputeLayerColor(tm, nb, ntd, activeMode, true));
+                            if (dx == 0 && dy == 0) continue;
+                            Vector3Int nb = new Vector3Int(loc.x + dx, loc.y + dy, loc.z);
+                            TileData ntd;
+                            if (tm.tileDataDict.TryGetValue(nb, out ntd) && ntd != null && GetLayerOwner(ntd, activeMode) > 0)
+                            {
+                                activeMap.SetColor(nb, ComputeLayerColor(tm, nb, ntd, activeMode, true));
+                            }
                         }
                     }
                 }
+                finally
+                {
+                    BypassSetColorPrefix = false;
+                }
             }
-            finally
+
+            for (int dx = -2; dx <= 2; dx++)
             {
-                BypassSetColorPrefix = false;
+                int rem = 2 - Math.Abs(dx);
+                for (int dy = -rem; dy <= rem; dy++)
+                {
+                    Vector3Int nb = (dx == 0 && dy == 0) ? loc : new Vector3Int(loc.x + dx, loc.y + dy, loc.z);
+                    if (activeMode != 'P') QueueCellForInactiveLayer('P', nb);
+                    if (activeMode != 'O') QueueCellForInactiveLayer('O', nb);
+                    if (activeMode != 'F') QueueCellForInactiveLayer('F', nb);
+                    if (activeMode != 'G') QueueCellForInactiveLayer('G', nb);
+                }
             }
         }
 
@@ -6342,49 +6763,12 @@ namespace DoodleEmpiresRU
 
         private static void ApplyPastelTerrainMap(TilemapManager tm)
         {
-            if (_terrainPastelApplied || tm == null || tm.terrainMap == null || tm.tileDataDict == null) return;
-            CaptureOriginalTerrainPalette(tm);
-            if (!_origTerrainCaptured) return;
-
-            Color parchment = new Color(0.91f, 0.88f, 0.78f, 1f);
-            Color[] pastel = new Color[8];
-            for (int i = 0; i < 8; i++)
-            {
-                if (_hasOrigTerrainColor[i])
-                {
-                    float blend = (i == 2 || i == 1) ? 0.30f : 0.48f;
-                    pastel[i] = Color.Lerp(_origTerrainColors[i], parchment, blend);
-                    pastel[i].a = _origTerrainColors[i].a;
-                }
-            }
-
-            foreach (KeyValuePair<Vector3Int, TileData> kv in tm.tileDataDict)
-            {
-                TileData td = kv.Value;
-                if (td == null || td.terrainIndex == 3) continue;
-                int ti = td.terrainIndex;
-                if (ti >= 0 && ti < 8 && _hasOrigTerrainColor[ti])
-                {
-                    tm.terrainMap.SetColor(kv.Key, pastel[ti]);
-                }
-            }
-            _terrainPastelApplied = true;
+            StartTerrainTask(tm, true, 12000);
         }
 
         private static void RestoreOriginalTerrainMap(TilemapManager tm)
         {
-            if (!_terrainPastelApplied || !_origTerrainCaptured || tm == null || tm.terrainMap == null || tm.tileDataDict == null) return;
-            foreach (KeyValuePair<Vector3Int, TileData> kv in tm.tileDataDict)
-            {
-                TileData td = kv.Value;
-                if (td == null || td.terrainIndex == 3) continue;
-                int ti = td.terrainIndex;
-                if (ti >= 0 && ti < 8 && _hasOrigTerrainColor[ti])
-                {
-                    tm.terrainMap.SetColor(kv.Key, _origTerrainColors[ti]);
-                }
-            }
-            _terrainPastelApplied = false;
+            StartTerrainTask(tm, false, 12000);
         }
 
         private static Color GetLayerColor(TilemapManager tm, char mode, int id)
@@ -6609,39 +6993,19 @@ namespace DoodleEmpiresRU
         private static void RefreshLayerTiles(TilemapManager tm, char mode)
         {
             if (tm == null || tm.tileDataDict == null) return;
-            Tilemap targetMap = GetLayerTilemap(tm, mode);
-            if (targetMap == null) return;
+            if (GetLayerTilemap(tm, mode) == null) return;
 
-            if (mode == 'P') _needsRefresh = false;
-            else if (mode == 'O') _dirtyO = false;
-            else if (mode == 'F') _dirtyF = false;
-            else if (mode == 'G') _dirtyG = false;
-
-            SyncVanillaFields(tm);
             EnsureLayersAndOrder(tm, Plugin.PoliticalTerrainEnabled);
             if (Plugin.PoliticalTerrainEnabled)
             {
-                ApplyPastelTerrainMap(tm);
+                StartTerrainTask(tm, true, 12000);
             }
             else
             {
-                RestoreOriginalTerrainMap(tm);
+                StartTerrainTask(tm, false, 12000);
             }
-            InvalidateColorCache();
-
-            BypassSetColorPrefix = true;
-            try
-            {
-                bool usePol = Plugin.PoliticalTerrainEnabled;
-                foreach (KeyValuePair<Vector3Int, TileData> kv in tm.tileDataDict)
-                {
-                    targetMap.SetColor(kv.Key, ComputeLayerColor(tm, kv.Key, kv.Value, mode, usePol));
-                }
-            }
-            finally
-            {
-                BypassSetColorPrefix = false;
-            }
+            SetLayerFullDirty(mode, true);
+            StartLayerScan(tm, mode, 4500);
         }
 
         private static readonly float[,] CartoPaletteHsv = new float[,]
