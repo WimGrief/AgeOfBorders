@@ -20,7 +20,7 @@ using UnityEngine.UI;
 
 namespace DoodleEmpiresRU
 {
-    [BepInPlugin("ru.doodleempires.localization", "Age of Borders Mod", "1.7.2")]
+    [BepInPlugin("ru.doodleempires.localization", "Age of Borders Mod", "1.7.3")]
     public class Plugin : BaseUnityPlugin
     {
         internal const string GameDisplayTitle = "Age of Borders";
@@ -115,7 +115,7 @@ namespace DoodleEmpiresRU
 
             EnsureCyrillicFont();
             SetGameWindowTitle();
-            Log.LogInfo("Age of Borders Mod v1.7.2 initialized. Lang=" + (IsRussian ? "RU" : "EN") + ", MapNames=" + MapNamesEnabled + ", PolTerrain=" + PoliticalTerrainEnabled + ", AutoPause=" + AutoPauseEnabled + ", Tooltip=" + WorldUI.IsTooltipEnabled + ", RefreshHz=" + RefreshTargetHz + ", Entries=" + ExactMap.Count);
+            Log.LogInfo("Age of Borders Mod v1.7.3 initialized. Lang=" + (IsRussian ? "RU" : "EN") + ", MapNames=" + MapNamesEnabled + ", PolTerrain=" + PoliticalTerrainEnabled + ", AutoPause=" + AutoPauseEnabled + ", Tooltip=" + WorldUI.IsTooltipEnabled + ", RefreshHz=" + RefreshTargetHz + ", Entries=" + ExactMap.Count);
         }
 
         private void OnGUI()
@@ -1066,10 +1066,10 @@ namespace DoodleEmpiresRU
             bc = 1, found = 2, adopt = 3, diverge = 1, conflict = 1, division = 1, unity = 1, d = 1, st = 1
         };
 
-        // Early: quickly populate map with tribes & kingdoms across open regions, settle fast, avoid early self-destruction
+        // Early: dense mosaic of many tribes & small kingdoms spreading organically without instant giant empires
         private static readonly CardWeightPreset EarlyPreset = new CardWeightPreset
         {
-            le = 6, me = 10, se = 10, s = 0, ss = 1, u = 0, nn = 10, nt = 5, nl = 3,
+            le = 1, me = 5, se = 14, s = 0, ss = 1, u = 0, nn = 13, nt = 8, nl = 3,
             bc = 2, found = 5, adopt = 3, diverge = 3, conflict = 0, division = 0, unity = 0, d = 0, st = 6
         };
 
@@ -2791,8 +2791,10 @@ namespace DoodleEmpiresRU
                 // Aggressive/expansionist rulers take initiative more frequently
                 if (n.leaderTrait == "Conqueror" || n.leaderTrait == "Expansionist" || n.leaderTrait == "The Great") w += 0.45f;
                 // Newly settled/small frontiers expand organically into empty lands
-                if (_cachedUnclaimedRatio > 0.25f && tiles.Count >= 12 && tiles.Count < 350) w += 0.75f;
-                if (_cachedUnclaimedRatio > 0.45f && tiles.Count < 80) w += 0.55f;
+                if (_cachedUnclaimedRatio > 0.25f && tiles.Count >= 10 && tiles.Count < 260) w += 1.0f;
+                if (_cachedUnclaimedRatio > 0.45f && tiles.Count < 120) w += 1.25f;
+                // Keep early giants from hogging turns while many smaller states are still emerging
+                if ((EraManager.ActivePreset == EraPresetId.Early || _cachedUnclaimedRatio > 0.50f) && tiles.Count > 450) w *= 0.35f;
                 // Healthy neighbors mobilize when weakened states exist nearby
                 if (_weaknessCache.Count > 0 && !_weaknessCache.ContainsKey(n.ID)) w += 0.45f;
 
@@ -2973,22 +2975,32 @@ namespace DoodleEmpiresRU
             // Stop vanilla mouse-following colorBrush coroutine cleanly while AI paints
             SwitchToIdleCoroutine(mb);
 
-            // Scale expand reach proportionally on large sparsely populated maps once per draw
+            // Scale expand reach proportionally on large sparsely populated maps once per draw, but cap Early Era growth
             if (normalTurn && !mb.tribal && _boostedForTurn != dc.turnCount)
             {
                 _boostedForTurn = dc.turnCount;
                 string cn = dc != null && dc.cardName != null ? dc.cardName : "";
                 bool isExpand = cn == "Large Expand" || cn == "Medium Expand" || cn == "Small Expand" ||
                                 cn == "GREAT EXPAND" || cn == "LARGE EXPAND" || cn == "MEDIUM EXPAND" || cn == "SMALL EXPAND";
-                if (isExpand && _cachedUnclaimedRatio > 0.22f)
+                if (isExpand)
                 {
-                    int landEst = _estimatedLandTiles > 0 ? _estimatedLandTiles : tm.tileDataDict.Count;
-                    if (landEst > 12000)
+                    bool inEarly = EraManager.ActivePreset == EraPresetId.Early || dc.turnCount < 50;
+                    if (inEarly)
                     {
-                        float sizeScale = Mathf.Clamp(landEst / 22000f, 1.0f, 2.6f);
-                        float emptyT = Mathf.Clamp01((_cachedUnclaimedRatio - 0.18f) / 0.55f);
-                        float mult = Mathf.Lerp(1.0f, sizeScale, emptyT);
-                        mb.colorPower *= mult;
+                        // Early era should build many small/medium kingdoms rather than 2000-tile blobs in 1 turn
+                        float earlyCap = dc.turnCount < 25 ? 260f : 420f;
+                        if (mb.colorPower > earlyCap) mb.colorPower = earlyCap;
+                    }
+                    else if (_cachedUnclaimedRatio > 0.22f)
+                    {
+                        int landEst = _estimatedLandTiles > 0 ? _estimatedLandTiles : tm.tileDataDict.Count;
+                        if (landEst > 12000)
+                        {
+                            float sizeScale = Mathf.Clamp(landEst / 22000f, 1.0f, 2.4f);
+                            float emptyT = Mathf.Clamp01((_cachedUnclaimedRatio - 0.18f) / 0.55f);
+                            float mult = Mathf.Lerp(1.0f, sizeScale, emptyT);
+                            mb.colorPower *= mult;
+                        }
                     }
                 }
             }
@@ -3473,10 +3485,10 @@ namespace DoodleEmpiresRU
             }
 
             float mapScale = Math.Max(80f, Math.Max(tm.mapWidth, tm.mapHeight));
-            float tooCloseDist = Mathf.Max(12f, mapScale * 0.055f);
-            float comfortDist = Mathf.Max(26f, mapScale * 0.14f);
-            float wideOpenDist = Mathf.Max(48f, mapScale * 0.25f);
-            bool favorSpread = livingNations < 28 || _cachedUnclaimedRatio > 0.35f;
+            float tooCloseDist = Mathf.Max(8f, mapScale * 0.036f);
+            float comfortDist = Mathf.Max(18f, mapScale * 0.10f);
+            float wideOpenDist = Mathf.Max(38f, mapScale * 0.21f);
+            bool favorSpread = livingNations < 38 || _cachedUnclaimedRatio > 0.35f;
 
             int total = tm.tileDataDict.Count;
             int step = Math.Max(1, total / 900);
@@ -3588,114 +3600,128 @@ namespace DoodleEmpiresRU
             if (livingCount == 0) return;
 
             int landEst = _estimatedLandTiles > 0 ? _estimatedLandTiles : tm.tileDataDict.Count;
-            int targetNations = Mathf.Clamp(Mathf.RoundToInt(landEst / 1700f), 14, 34);
-            int minWorldFloor = Mathf.Max(10, Mathf.RoundToInt(targetNations * 0.72f));
+            int targetNations = Mathf.Clamp(Mathf.RoundToInt(landEst / 1150f), 18, 42);
+            int minWorldFloor = Mathf.Max(14, Mathf.RoundToInt(targetNations * 0.72f));
 
-            bool shouldSpawn = false;
-            if (dc.turnCount <= 55 && livingCount < targetNations && _cachedUnclaimedRatio > 0.45f)
+            int spawnsThisTurn = 0;
+            if (dc.turnCount <= 55 && livingCount < targetNations && _cachedUnclaimedRatio > 0.42f)
             {
-                int cooldown = livingCount < Math.Min(targetNations, 18) ? 1 : 2;
-                float chance = livingCount < Math.Min(targetNations, 18) ? 0.72f : 0.38f;
-                if ((dc.turnCount - _lastEmergenceTurn) >= cooldown && UnityEngine.Random.value < chance)
+                if (dc.turnCount <= 18 && livingCount < Math.Min(targetNations, 28))
                 {
-                    shouldSpawn = true;
+                    // Populate the early world quickly with a rich mosaic of tribes & kingdoms across all regions
+                    spawnsThisTurn = livingCount < 18 ? 2 : 1;
+                }
+                else
+                {
+                    int cooldown = livingCount < Math.Min(targetNations, 30) ? 1 : 2;
+                    float chance = livingCount < Math.Min(targetNations, 30) ? 0.80f : 0.45f;
+                    if ((dc.turnCount - _lastEmergenceTurn) >= cooldown && UnityEngine.Random.value < chance)
+                    {
+                        spawnsThisTurn = 1;
+                    }
                 }
             }
             else if (_cachedUnclaimedRatio > 0.42f && livingCount < minWorldFloor)
             {
-                if ((dc.turnCount - _lastEmergenceTurn) >= 4 && UnityEngine.Random.value < 0.30f)
+                if ((dc.turnCount - _lastEmergenceTurn) >= 3 && UnityEngine.Random.value < 0.35f)
                 {
-                    shouldSpawn = true;
+                    spawnsThisTurn = 1;
                 }
             }
-            if (!shouldSpawn) return;
+            if (spawnsThisTurn <= 0) return;
 
-            Vector3Int seed;
-            if (!TryFindSeedTile(tm, true, out seed)) return;
-            TileData seedTd;
-            if (!tm.tileDataDict.TryGetValue(seed, out seedTd) || seedTd == null || seedTd.kingdomIndex != 0 || seedTd.isProtected || seedTd.terrainIndex == 3) return;
-
-            int desiredSize = Mathf.Clamp(Mathf.RoundToInt(landEst / 1600f), 18, 44);
-            _rebelClusterTmp.Clear();
-            _rebelVisitedTmp.Clear();
-            _rebelClusterTmp.Add(seed);
-            _rebelVisitedTmp.Add(seed);
-
-            int head = 0;
-            while (head < _rebelClusterTmp.Count && _rebelClusterTmp.Count < desiredSize)
+            for (int sp = 0; sp < spawnsThisTurn; sp++)
             {
-                Vector3Int cur = _rebelClusterTmp[head++];
-                for (int d = 0; d < 4; d++)
+                Vector3Int seed;
+                if (!TryFindSeedTile(tm, true, out seed)) break;
+                TileData seedTd;
+                if (!tm.tileDataDict.TryGetValue(seed, out seedTd) || seedTd == null || seedTd.kingdomIndex != 0 || seedTd.isProtected || seedTd.terrainIndex == 3) continue;
+
+                int desiredSize = dc.turnCount <= 35
+                    ? Mathf.Clamp(Mathf.RoundToInt(landEst / 2400f), 12, 24)
+                    : Mathf.Clamp(Mathf.RoundToInt(landEst / 1700f), 16, 36);
+                _rebelClusterTmp.Clear();
+                _rebelVisitedTmp.Clear();
+                _rebelClusterTmp.Add(seed);
+                _rebelVisitedTmp.Add(seed);
+
+                int head = 0;
+                while (head < _rebelClusterTmp.Count && _rebelClusterTmp.Count < desiredSize)
                 {
-                    Vector3Int nb = cur + _dirs[d];
-                    if (_rebelVisitedTmp.Contains(nb)) continue;
-                    TileData ntd;
-                    if (!tm.tileDataDict.TryGetValue(nb, out ntd) || ntd == null || ntd.kingdomIndex != 0 || ntd.isProtected || ntd.terrainIndex == 3 || !IsLandTile(tm, nb)) continue;
-                    _rebelVisitedTmp.Add(nb);
-                    _rebelClusterTmp.Add(nb);
-                    if (_rebelClusterTmp.Count >= desiredSize) break;
+                    Vector3Int cur = _rebelClusterTmp[head++];
+                    for (int d = 0; d < 4; d++)
+                    {
+                        Vector3Int nb = cur + _dirs[d];
+                        if (_rebelVisitedTmp.Contains(nb)) continue;
+                        TileData ntd;
+                        if (!tm.tileDataDict.TryGetValue(nb, out ntd) || ntd == null || ntd.kingdomIndex != 0 || ntd.isProtected || ntd.terrainIndex == 3 || !IsLandTile(tm, nb)) continue;
+                        _rebelVisitedTmp.Add(nb);
+                        _rebelClusterTmp.Add(nb);
+                        if (_rebelClusterTmp.Count >= desiredSize) break;
+                    }
                 }
-            }
-            if (_rebelClusterTmp.Count < 8) return;
+                if (_rebelClusterTmp.Count < 8) continue;
 
-            int newId = maxNationId + 1;
-            string realmName = null;
-            if (dc.randNames != null && dc.randNames.Count > 0)
-            {
-                for (int tries = 0; tries < 16; tries++)
+                int newId = ++maxNationId;
+                string realmName = null;
+                if (dc.randNames != null && dc.randNames.Count > 0)
                 {
-                    string cand = dc.randNames[UnityEngine.Random.Range(0, dc.randNames.Count)];
-                    if (!string.IsNullOrEmpty(cand) && !usedNames.Contains(cand)) { realmName = cand; break; }
+                    for (int tries = 0; tries < 16; tries++)
+                    {
+                        string cand = dc.randNames[UnityEngine.Random.Range(0, dc.randNames.Count)];
+                        if (!string.IsNullOrEmpty(cand) && !usedNames.Contains(cand)) { realmName = cand; break; }
+                    }
                 }
-            }
-            if (string.IsNullOrEmpty(realmName)) realmName = "Tribe-" + newId;
+                if (string.IsNullOrEmpty(realmName)) realmName = "Tribe-" + newId;
+                usedNames.Add(realmName);
 
-            Color col = PoliticalTerrain.PickDistinctNationColor(tm);
-            int origId = 1;
-            if (tm.origins != null)
-            {
-                for (int i = 0; i < tm.origins.Count; i++)
+                Color col = PoliticalTerrain.PickDistinctNationColor(tm);
+                int origId = 1;
+                if (tm.origins != null)
                 {
-                    if (tm.origins[i] != null && tm.origins[i].ID >= origId) origId = tm.origins[i].ID + 1;
+                    for (int i = 0; i < tm.origins.Count; i++)
+                    {
+                        if (tm.origins[i] != null && tm.origins[i].ID >= origId) origId = tm.origins[i].ID + 1;
+                    }
+                    Origins orig = new Origins();
+                    orig.ID = origId;
+                    orig.name = realmName;
+                    orig.color = col;
+                    orig.age = 0;
+                    orig.description = "";
+                    tm.origins.Add(orig);
+                    if (tm.originTiles != null && !tm.originTiles.ContainsKey(origId)) tm.originTiles[origId] = new HashSet<Vector3Int>();
+                    if (tm.originTileCounts != null && !tm.originTileCounts.ContainsKey(origId)) tm.originTileCounts[origId] = 0;
                 }
-                Origins orig = new Origins();
-                orig.ID = origId;
-                orig.name = realmName;
-                orig.color = col;
-                orig.age = 0;
-                orig.description = "";
-                tm.origins.Add(orig);
-                if (tm.originTiles != null && !tm.originTiles.ContainsKey(origId)) tm.originTiles[origId] = new HashSet<Vector3Int>();
-                if (tm.originTileCounts != null && !tm.originTileCounts.ContainsKey(origId)) tm.originTileCounts[origId] = 0;
-            }
 
-            string leader = (dc.leaderName != null && dc.leaderName.Count > 0) ? dc.leaderName[UnityEngine.Random.Range(0, dc.leaderName.Count)] : "Chief";
-            leadTrait lt = dc.pickTrait();
-            terrainTrait tt = dc.pickTerrain();
-            bool spawnAsTribe = dc.turnCount < 55 && EraManager.ActivePreset != EraPresetId.Late && UnityEngine.Random.value < 0.65f;
+                string leader = (dc.leaderName != null && dc.leaderName.Count > 0) ? dc.leaderName[UnityEngine.Random.Range(0, dc.leaderName.Count)] : "Chief";
+                leadTrait lt = dc.pickTrait();
+                terrainTrait tt = dc.pickTerrain();
+                bool spawnAsTribe = dc.turnCount < 55 && EraManager.ActivePreset != EraPresetId.Late && UnityEngine.Random.value < 0.65f;
 
-            Nations realm = new Nations();
-            realm.ID = newId;
-            realm.name = realmName;
-            realm.color = col;
-            realm.leaderName = leader;
-            realm.leaderTrait = lt != null ? lt.traitName : "Expansionist";
-            realm.terrainTrait = tt != null ? tt.traitName : "Flatlander";
-            realm.origin = origId;
-            realm.faith = 0;
-            realm.age = 0;
-            realm.group = 0;
-            realm.isDead = false;
-            realm.isTribe = spawnAsTribe;
-            realm.description = "";
+                Nations realm = new Nations();
+                realm.ID = newId;
+                realm.name = realmName;
+                realm.color = col;
+                realm.leaderName = leader;
+                realm.leaderTrait = lt != null ? lt.traitName : "Expansionist";
+                realm.terrainTrait = tt != null ? tt.traitName : "Flatlander";
+                realm.origin = origId;
+                realm.faith = 0;
+                realm.age = 0;
+                realm.group = 0;
+                realm.isDead = false;
+                realm.isTribe = spawnAsTribe;
+                realm.description = "";
 
-            tm.nations.Add(realm);
-            if (!tm.nationTiles.ContainsKey(newId)) tm.nationTiles[newId] = new HashSet<Vector3Int>();
-            if (!tm.nationTileCounts.ContainsKey(newId)) tm.nationTileCounts[newId] = 0;
+                tm.nations.Add(realm);
+                if (!tm.nationTiles.ContainsKey(newId)) tm.nationTiles[newId] = new HashSet<Vector3Int>();
+                if (!tm.nationTileCounts.ContainsKey(newId)) tm.nationTileCounts[newId] = 0;
 
-            for (int i = 0; i < _rebelClusterTmp.Count; i++)
-            {
-                tm.SetTile(_rebelClusterTmp[i], newId, origId, 0, 0);
+                for (int i = 0; i < _rebelClusterTmp.Count; i++)
+                {
+                    tm.SetTile(_rebelClusterTmp[i], newId, origId, 0, 0);
+                }
             }
 
             _lastEmergenceTurn = dc.turnCount;
