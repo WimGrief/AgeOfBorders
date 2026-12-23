@@ -20,7 +20,7 @@ using UnityEngine.UI;
 
 namespace DoodleEmpiresRU
 {
-    [BepInPlugin("ru.doodleempires.localization", "Age of Borders Mod", "1.7.3")]
+    [BepInPlugin("ru.doodleempires.localization", "Age of Borders Mod", "1.7.2")]
     public class Plugin : BaseUnityPlugin
     {
         internal const string GameDisplayTitle = "Age of Borders";
@@ -115,7 +115,7 @@ namespace DoodleEmpiresRU
 
             EnsureCyrillicFont();
             SetGameWindowTitle();
-            Log.LogInfo("Age of Borders Mod v1.7.3 initialized. Lang=" + (IsRussian ? "RU" : "EN") + ", MapNames=" + MapNamesEnabled + ", PolTerrain=" + PoliticalTerrainEnabled + ", AutoPause=" + AutoPauseEnabled + ", Tooltip=" + WorldUI.IsTooltipEnabled + ", RefreshHz=" + RefreshTargetHz + ", Entries=" + ExactMap.Count);
+            Log.LogInfo("Age of Borders Mod v1.7.2 initialized. Lang=" + (IsRussian ? "RU" : "EN") + ", MapNames=" + MapNamesEnabled + ", PolTerrain=" + PoliticalTerrainEnabled + ", AutoPause=" + AutoPauseEnabled + ", Tooltip=" + WorldUI.IsTooltipEnabled + ", RefreshHz=" + RefreshTargetHz + ", Entries=" + ExactMap.Count);
         }
 
         private void OnGUI()
