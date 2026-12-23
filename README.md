@@ -56,18 +56,23 @@
 - [`tools/BuildSplashDxt5.cs`](tools/BuildSplashDxt5.cs) — открытая утилита упаковки PNG/JPG в DXT5 `globalgamemanagers.assets.resS`.
 - [`build.bat`](build.bat) / [`install_to_game.bat`](install_to_game.bat) — сборка `DoodleEmpiresRU.dll` из исходника стандартным компилятором Windows `.NET Framework 4.x` (`csc.exe`).
 
-### Сборка из исходников (прозрачно с нуля)
-1. Скопируйте игру (отдельную папку, чтобы не трогать основную установку) и установите в неё **BepInEx 5.x (win_x64)**.
-2. Скачайте этот репозиторий (`Code -> Download ZIP` или `git clone`).
-3. Запустите:
-   ```bat
-   build.bat "C:\Путь\К\Папке\Doodle Empires"
-   ```
-   Либо сразу со сборкой и установкой в `BepInEx\plugins\`:
+### Как скачать и запустить (2 способа)
+
+> В этом репозитории лежат **только открытые исходники и ресурсы мода** (файлы оригинальной игры *Doodle Empires* на GitHub не выкладываются).
+
+#### Способ 1: Готовая сборка (для игроков)
+1. Скачай готовый архив из раздела **Releases** (справа на странице репозитория).
+2. Распакуй архив в любую папку.
+3. Запусти **`Age of Borders.exe`** — всё уже настроено.
+
+#### Способ 2: Сборка из исходников (для проверки кода / поверх своей папки с игрой)
+1. Возьми папку с игрой, куда установлен **BepInEx 5.x (win_x64)**.
+2. Скачай этот репозиторий (`Code -> Download ZIP` или `git clone`).
+3. Либо перетащи папку с игрой прямо на файл **`install_to_game.bat`**, либо запусти в терминале:
    ```bat
    install_to_game.bat "C:\Путь\К\Папке\Doodle Empires"
    ```
-4. Готовый плагин появится в `dist\DoodleEmpiresRU\` (`DoodleEmpiresRU.dll`, `translations.tsv`, `PlaypenSans-ExtraBold.ttf`, `app_icon.ico`). Запускайте игру как обычно!
+4. Скрипт скомпилирует `src\DoodleEmpiresRU.cs` в `DoodleEmpiresRU.dll` и установит его в `BepInEx\plugins\DoodleEmpiresRU\`. После этого запускай `.exe` игры как обычно!
 
 ### Прозрачность и безопасность
 - В репозитории **нет** скомпилированных бинарников или закрытых библиотек — только исходный код `.cs` и открытые ассеты.
